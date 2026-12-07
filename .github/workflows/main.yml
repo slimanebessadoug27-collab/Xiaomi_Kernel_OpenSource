@@ -1,4 +1,4 @@
-name: Build Biloba Kernel AR9271 v3 (stock config)
+name: Build AR9271 Modules Only
 
 on:
   workflow_dispatch:
@@ -26,62 +26,44 @@ jobs:
           git clone --depth=1 "$GH/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchain/gcc64
           git clone --depth=1 "$GH/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchain/gcc32
 
-      - name: Configure and Build Kernel
+      - name: Build AR9271 Drivers
         run: |
           export PATH="$PWD/toolchain/clang/bin:$PWD/toolchain/gcc64/bin:$PWD/toolchain/gcc32/bin:$PATH"
-
-          test -f stock.config || { echo "stock.config missing in repo root"; exit 1; }
-
           mkdir -p out/drivers/input/touchscreen/mediatek/ft8719_spi/include/firmware
           touch out/drivers/input/touchscreen/mediatek/ft8719_spi/include/firmware/{fw_huaxing_v0c.i,fw_sample.i,fw_tianma_v0c.i,fw_boe_v0c.i}
 
-          # start from the exact stock config
           cp stock.config out/.config
-          make O=out ARCH=arm64 olddefconfig
-          grep -E "CONFIG_CFG80211|CONFIG_MAC80211|CONFIG_WIRELESS_EXT|CONFIG_ATH|CONFIG_MODVERSIONS|CONFIG_LOCALVERSION" out/.config > /tmp/wifi_before.txt
-          echo "=== wifi-related config BEFORE ==="; cat /tmp/wifi_before.txt
-
-          # only add the ath9k_htc driver; do NOT touch cfg80211 options
           ./scripts/config --file out/.config \
             -d WERROR \
+            -d MODVERSIONS \
+            -d LOCALVERSION_AUTO \
+            -e MODULES \
+            -e MODULE_UNLOAD \
+            -e MODULE_FORCE_LOAD \
             -e USB \
-            -e MAC80211 \
+            -m MAC80211 \
             -e WLAN_VENDOR_ATH \
-            -e ATH_COMMON \
-            -e ATH9K_HW \
-            -e ATH9K_COMMON \
-            -e ATH9K_HTC \
+            -m ATH_COMMON \
+            -m ATH9K_HW \
+            -m ATH9K_COMMON \
+            -m ATH9K_HTC \
             -e CRYPTO_ARC4 \
             -e CRYPTO_MICHAEL_MIC \
             -e FW_LOADER
 
           make O=out ARCH=arm64 olddefconfig
-          grep -E "CONFIG_CFG80211|CONFIG_MAC80211|CONFIG_WIRELESS_EXT|CONFIG_ATH|CONFIG_MODVERSIONS|CONFIG_LOCALVERSION" out/.config > /tmp/wifi_after.txt
-          echo "=== wifi-related config AFTER ==="; cat /tmp/wifi_after.txt
-          echo "=== DIFF ==="; diff /tmp/wifi_before.txt /tmp/wifi_after.txt || true
-
           make -j$(nproc --all) O=out ARCH=arm64 \
-            CC=clang \
-            LD=ld.lld \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-android- \
-            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
-            Image.gz-dtb \
-            KCFLAGS="-Wno-error -Wno-pointer-to-int-cast -fno-builtin-stpcpy -I$PWD/drivers/input/touchscreen/mediatek/ft8719_spi"
+            CC=clang LD=ld.lld CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            modules KCFLAGS="-Wno-error -Wno-pointer-to-int-cast -fno-builtin-stpcpy -I$PWD/drivers/input/touchscreen/mediatek/ft8719_spi"
 
-          echo "=== KERNEL RELEASE ==="
-          make O=out ARCH=arm64 kernelrelease
-
-      - name: Package AnyKernel3
+      - name: Collect Modules
         run: |
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
-          cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
-          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
-          sed -i 's/device.name1=.*/device.name1=biloba/g' AnyKernel3/anykernel.sh
-          cd AnyKernel3 && zip -r9 ../Biloba-AR9271-v3.zip * -x .git README.md "*placeholder"
+          mkdir -p ar9271_drivers
+          find out -name "*.ko" -exec cp {} ar9271_drivers/ \;
 
-      - name: Upload Kernel Zip
+      - name: Upload Drivers Zip
         uses: actions/upload-artifact@v4
         with:
-          name: Biloba-AR9271-v3
-          path: Biloba-AR9271-v3.zip
+          name: AR9271-Drivers-Android13
+          path: ar9271_drivers/
