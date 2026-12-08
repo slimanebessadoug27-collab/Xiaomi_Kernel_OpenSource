@@ -1,4 +1,4 @@
-name: Build AR9271 Modules Only
+name: Build AR9271 Modules Final
 
 on:
   workflow_dispatch:
@@ -26,7 +26,11 @@ jobs:
           git clone --depth=1 "$GH/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchain/gcc64
           git clone --depth=1 "$GH/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchain/gcc32
 
-      - name: Build AR9271 Drivers
+      - name: Match Exact Kernel Vermagic
+        run: |
+          sed -i 's/^EXTRAVERSION =.*/EXTRAVERSION = -perf-g769e1fa0446b/' Makefile
+
+      - name: Build & Strip AR9271 Drivers
         run: |
           export PATH="$PWD/toolchain/clang/bin:$PWD/toolchain/gcc64/bin:$PWD/toolchain/gcc32/bin:$PATH"
           mkdir -p out/drivers/input/touchscreen/mediatek/ft8719_spi/include/firmware
@@ -57,13 +61,12 @@ jobs:
             CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- \
             modules KCFLAGS="-Wno-error -Wno-pointer-to-int-cast -fno-builtin-stpcpy -I$PWD/drivers/input/touchscreen/mediatek/ft8719_spi"
 
-      - name: Collect Modules
-        run: |
           mkdir -p ar9271_drivers
           find out -name "*.ko" -exec cp {} ar9271_drivers/ \;
+          ./toolchain/gcc64/bin/aarch64-linux-android-strip --strip-unneeded ar9271_drivers/*.ko
 
       - name: Upload Drivers Zip
         uses: actions/upload-artifact@v4
         with:
-          name: AR9271-Drivers-Android13
+          name: AR9271-Drivers-Final
           path: ar9271_drivers/
