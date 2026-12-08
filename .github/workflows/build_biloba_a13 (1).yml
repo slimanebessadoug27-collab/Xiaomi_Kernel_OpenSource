@@ -1,0 +1,85 @@
+name: Build Biloba Android 13 Kernel (AR9271 Built-in)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Biloba R-OSS Source
+        uses: actions/checkout@v4
+        with:
+          ref: biloba-r-oss
+          path: kernel_r
+          fetch-depth: 1
+
+      - name: Checkout Xiaomi MT6768 Android 13 Source (fire-t-oss)
+        run: |
+          git clone --depth=1 -b fire-t-oss https://github.com/MiCode/Xiaomi_Kernel_OpenSource.git kernel_t
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5-dev libssl-dev libxml2 libxml2-utils lzop rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3 device-tree-compiler
+
+      - name: Download Toolchains
+        run: |
+          mkdir -p toolchain
+          GH="https://github.com"
+          git clone --depth=1 "$GH/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b.git" toolchain/clang
+          git clone --depth=1 "$GH/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchain/gcc64
+          git clone --depth=1 "$GH/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchain/gcc32
+
+      - name: Merge Biloba Hardware Drivers & Configure AR9271
+        run: |
+          export PATH="$PWD/toolchain/clang/bin:$PWD/toolchain/gcc64/bin:$PWD/toolchain/gcc32/bin:$PATH"
+          
+          # Copy Biloba device trees and touchscreen/hardware drivers into Android 13 kernel tree
+          cp -rn kernel_r/arch/arm64/boot/dts/mediatek/* kernel_t/arch/arm64/boot/dts/mediatek/ || true
+          cp -rn kernel_r/drivers/input/touchscreen/mediatek/* kernel_t/drivers/input/touchscreen/mediatek/ || true
+          cp -rn kernel_r/drivers/misc/mediatek/imgsensor/* kernel_t/drivers/misc/mediatek/imgsensor/ || true
+          cp -rn kernel_r/drivers/misc/mediatek/lcm/* kernel_t/drivers/misc/mediatek/lcm/ || true
+          cp -rn kernel_r/drivers/power/supply/* kernel_t/drivers/power/supply/ || true
+          
+          cd kernel_t
+          mkdir -p out/drivers/input/touchscreen/mediatek/ft8719_spi/include/firmware
+          touch out/drivers/input/touchscreen/mediatek/ft8719_spi/include/firmware/{fw_huaxing_v0c.i,fw_sample.i,fw_tianma_v0c.i,fw_boe_v0c.i}
+          
+          # Use your exact stock.config as base
+          cp ../kernel_r/stock.config out/.config
+          
+          ./scripts/config --file out/.config \
+            -d WERROR \
+            -e USB \
+            -e MAC80211 \
+            -e WLAN_VENDOR_ATH \
+            -e ATH_COMMON \
+            -e ATH9K_HW \
+            -e ATH9K_COMMON \
+            -e ATH9K_HTC \
+            -e CRYPTO_ARC4 \
+            -e CRYPTO_MICHAEL_MIC \
+            -e FW_LOADER \
+            -e EXT4_FS
+            
+          make O=out ARCH=arm64 olddefconfig
+          
+          make -j$(nproc --all) O=out ARCH=arm64 \
+            CC=clang LD=ld.lld CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            Image.gz-dtb KCFLAGS="-Wno-error -Wno-pointer-to-int-cast -fno-builtin-stpcpy -I$PWD/drivers/input/touchscreen/mediatek/ft8719_spi"
+
+      - name: Package AnyKernel3
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
+          cp kernel_t/out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
+          sed -i 's/device.name1=.*/device.name1=biloba/g' AnyKernel3/anykernel.sh
+          cd AnyKernel3 && zip -r9 ../Biloba-Android13-AR9271.zip * -x .git README.md "*placeholder"
+
+      - name: Upload Kernel Zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Biloba-Android13-AR9271
+          path: Biloba-Android13-AR9271.zip
