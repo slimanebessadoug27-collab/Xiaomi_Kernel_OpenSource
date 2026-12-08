@@ -14,9 +14,10 @@ jobs:
           path: biloba_src
           fetch-depth: 1
 
-      - name: Checkout Xiaomi MT6768 Android 13 Source (selene-t-oss)
+      - name: Checkout Xiaomi MT6768 Android 13 Source (fire-t-oss)
         run: |
-          git clone --depth=1 -b selene-t-oss https://github.com/MiCode/Xiaomi_Kernel_OpenSource.git kernel_t
+          GH="https://github.com"
+          git clone --depth=1 -b fire-t-oss "$GH/MiCode/Xiaomi_Kernel_OpenSource.git" kernel_t
 
       - name: Install Build Dependencies
         run: |
@@ -34,7 +35,7 @@ jobs:
       - name: Merge Biloba Hardware Drivers & Configure AR9271
         run: |
           export PATH="$PWD/toolchain/clang/bin:$PWD/toolchain/gcc64/bin:$PWD/toolchain/gcc32/bin:$PATH"
-          
+
           # Copy biloba device tree and config into Android 13 source
           cp -rn biloba_src/arch/arm64/boot/dts/mediatek/* kernel_t/arch/arm64/boot/dts/mediatek/ || true
           cp -rn biloba_src/drivers/misc/mediatek/imgsensor/* kernel_t/drivers/misc/mediatek/imgsensor/ || true
@@ -48,15 +49,35 @@ jobs:
           cp .config out/.config
 
           # Enable AR9271 built-in & Android 13 ext4/erofs compatibility
-          ./scripts/config --file out/.config             -d WERROR             -e EXT4_FS             -e EROFS_FS             -e USB             -e USB_OTG             -e MAC80211             -e WLAN_VENDOR_ATH             -e ATH_COMMON             -e ATH9K_HW             -e ATH9K_COMMON             -e ATH9K_HTC             -e CRYPTO_ARC4             -e CRYPTO_MICHAEL_MIC             -e FW_LOADER
+          ./scripts/config --file out/.config \
+            -d WERROR \
+            -e EXT4_FS \
+            -e EROFS_FS \
+            -e USB \
+            -e MAC80211 \
+            -e WLAN_VENDOR_ATH \
+            -e ATH_COMMON \
+            -e ATH9K_HW \
+            -e ATH9K_COMMON \
+            -e ATH9K_HTC \
+            -e CRYPTO_ARC4 \
+            -e CRYPTO_MICHAEL_MIC \
+            -e FW_LOADER
 
           make O=out ARCH=arm64 olddefconfig
 
-          make -j$(nproc --all) O=out ARCH=arm64             CC=clang             LD=ld.lld             CLANG_TRIPLE=aarch64-linux-gnu-             CROSS_COMPILE=aarch64-linux-android-             CROSS_COMPILE_ARM32=arm-linux-androideabi-             Image.gz-dtb             KCFLAGS="-Wno-error -Wno-pointer-to-int-cast -fno-builtin-stpcpy -I$PWD/drivers/input/touchscreen/mediatek/ft8719_spi"
+          make -j$(nproc --all) O=out ARCH=arm64 \
+            CC=clang \
+            LD=ld.lld \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            Image.gz-dtb \
+            KCFLAGS="-Wno-error -Wno-pointer-to-int-cast -fno-builtin-stpcpy -I$PWD/drivers/input/touchscreen/mediatek/ft8719_spi"
 
       - name: Package AnyKernel3
         run: |
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
+          git clone --depth=1 https://github.com
           cp kernel_t/out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
           sed -i 's/device.name1=.*/device.name1=biloba/g' AnyKernel3/anykernel.sh
