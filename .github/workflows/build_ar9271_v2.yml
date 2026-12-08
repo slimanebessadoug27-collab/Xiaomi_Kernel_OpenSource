@@ -1,0 +1,72 @@
+name: Build AR9271 Modules Final
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          ref: biloba-r-oss
+          fetch-depth: 1
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5-dev libssl-dev libxml2 libxml2-utils lzop rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3 device-tree-compiler
+
+      - name: Download Toolchains
+        run: |
+          mkdir -p toolchain
+          GH="https://github.com"
+          git clone --depth=1 "$GH/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b.git" toolchain/clang
+          git clone --depth=1 "$GH/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git" toolchain/gcc64
+          git clone --depth=1 "$GH/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git" toolchain/gcc32
+
+      - name: Match Exact Kernel Vermagic
+        run: |
+          sed -i 's/^EXTRAVERSION =.*/EXTRAVERSION = -perf-g769e1fa0446b/' Makefile
+
+      - name: Build & Strip AR9271 Drivers
+        run: |
+          export PATH="$PWD/toolchain/clang/bin:$PWD/toolchain/gcc64/bin:$PWD/toolchain/gcc32/bin:$PATH"
+          mkdir -p out/drivers/input/touchscreen/mediatek/ft8719_spi/include/firmware
+          touch out/drivers/input/touchscreen/mediatek/ft8719_spi/include/firmware/{fw_huaxing_v0c.i,fw_sample.i,fw_tianma_v0c.i,fw_boe_v0c.i}
+
+          cp stock.config out/.config
+          ./scripts/config --file out/.config \
+            -d WERROR \
+            -d MODVERSIONS \
+            -d LOCALVERSION_AUTO \
+            -e MODULES \
+            -e MODULE_UNLOAD \
+            -e MODULE_FORCE_LOAD \
+            -e USB \
+            -m MAC80211 \
+            -e WLAN_VENDOR_ATH \
+            -m ATH_COMMON \
+            -m ATH9K_HW \
+            -m ATH9K_COMMON \
+            -m ATH9K_HTC \
+            -e CRYPTO_ARC4 \
+            -e CRYPTO_MICHAEL_MIC \
+            -e FW_LOADER
+
+          make O=out ARCH=arm64 olddefconfig
+          make -j$(nproc --all) O=out ARCH=arm64 \
+            CC=clang LD=ld.lld CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            modules KCFLAGS="-Wno-error -Wno-pointer-to-int-cast -fno-builtin-stpcpy -I$PWD/drivers/input/touchscreen/mediatek/ft8719_spi"
+
+          mkdir -p ar9271_drivers
+          find out -name "*.ko" -exec cp {} ar9271_drivers/ \;
+          ./toolchain/gcc64/bin/aarch64-linux-android-strip --strip-unneeded ar9271_drivers/*.ko
+
+      - name: Upload Drivers Zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: AR9271-Drivers-Final
+          path: ar9271_drivers/
